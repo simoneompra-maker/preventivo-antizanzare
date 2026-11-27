@@ -93,16 +93,40 @@ function trova(cat, brand, codice) {
   return tutti.find((a) => a.code === codice) || null;
 }
 
-/** Portata di un ugello in l/min: dichiarata se c'e', altrimenti stimata. */
-export function portata(cat, articolo, bar) {
+/**
+ * Portata di un ugello in l/min: dichiarata se c'e', poi la tabella
+ * ufficiale del brand (Gardheaven, dal 27/11/2026), altrimenti stimata.
+ * Stessa regola di catalogo.js nell'app OMPRA.
+ */
+export function portata(cat, articolo, bar, brand) {
   if (!articolo) return 0;
   if (articolo.portataLmin > 0) return articolo.portataLmin;
+  const tab = portataTabella(cat.parametri?.portateUgelli?.[brand]?.[String(parseFloat(articolo.foroMm))], bar);
+  if (tab > 0) return tab;
   const t = cat.parametri?.taraturaPortata || { foroMm: 0.3, bar: 12, lMin: 0.04 };
   const d = num(articolo.foroMm);
   const p = num(bar);
   if (!d || !p) return 0;
   const k = t.lMin / (t.foroMm ** 2 * Math.sqrt(t.bar));
   return k * d * d * Math.sqrt(p);
+}
+
+/** Interpolazione sulla tabella {bar: l/min}; fuori tabella segue la radice della pressione. */
+function portataTabella(righe, bar) {
+  const p = num(bar);
+  if (!righe || !p) return 0;
+  const punti = Object.entries(righe).map(([b, q]) => [Number(b), q]).sort((a, b) => a[0] - b[0]);
+  if (!punti.length) return 0;
+  const [pMin, qMin] = punti[0];
+  const [pMax, qMax] = punti[punti.length - 1];
+  if (p <= pMin) return qMin * Math.sqrt(p / pMin);
+  if (p >= pMax) return qMax * Math.sqrt(p / pMax);
+  for (let i = 1; i < punti.length; i++) {
+    const [p1, q1] = punti[i - 1];
+    const [p2, q2] = punti[i];
+    if (p <= p2) return q1 + ((q2 - q1) * (p - p1)) / (p2 - p1);
+  }
+  return 0;
 }
 
 /* ─────────────── calcolo ─────────────── */
@@ -197,7 +221,7 @@ export function calcola(cat, inp) {
   /* prodotti per la prima stagione */
   const tipi = raffresc ? [] : config === 'uno' ? [inp.prodotto || 'insetticida'] : ['insetticida', 'repellente'];
   const bar = par.pressioneBar?.[brand] || 0;
-  const lMin = portata(cat, ugello, bar);
+  const lMin = portata(cat, ugello, bar, brand);
   const giorni = REGOLE.mesiStagione * (par.giorniPerMese || 30);
   const prodotti = tipi
     .map((tipo) => stimaProdotto(cat, brand, tipo, ugelliCircuito, lMin, giorni))
@@ -240,7 +264,7 @@ export function calcola(cat, inp) {
  * (o il numero di confezioni) che costa meno a coprirla.
  */
 export function stimaProdotto(cat, brand, tipo, ugelli, lMin, giorni) {
-  const ciclo = cat.parametri?.cicloPredefinito?.[tipo];
+  const ciclo = cat.parametri?.cicloPerBrand?.[brand]?.[tipo] || cat.parametri?.cicloPredefinito?.[tipo];
   const formati = (cat.consumabili?.[brand] || []).filter((p) => p.tipo === tipo && p.litri > 0);
   if (!ciclo || formati.length === 0) return null;
 
